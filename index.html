@@ -268,7 +268,7 @@ function showDone(type,lateMin,d){
   ok.innerHTML=`<span class="ring"></span>
     <div class="disc"><svg width="76" height="76" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg><span style="color:#fff;font-size:20px;font-weight:700">${type}</span></div>
     <div><div style="font-size:26px;font-weight:700">Attendance marked</div><div style="color:#A7F3D0;font-size:15px;margin-top:6px">${MEMBER.name} · ${sub.join(" · ")}</div></div>`;
-  setTimeout(()=>{ok.classList.add("hide");empScanner();},2200);
+  setTimeout(()=>{ok.classList.add("hide");empToday();},1800);
 }
 function empToday(){
   empShell("today",$(`<div class="pad col" style="gap:12px;overflow:auto"><h1>Today</h1><div id="list" class="card col"></div></div>`));
