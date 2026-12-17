@@ -100,6 +100,7 @@ let ME=null, MEMBER=null, SETTINGS=null, UNSUB=[];
 const dayKey=(d=new Date())=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
 const hhmm=(ts)=>{const d=ts&&ts.toDate?ts.toDate():new Date(ts);let h=d.getHours(),m=d.getMinutes(),ap=h>=12?"PM":"AM";h=h%12||12;return h+":"+String(m).padStart(2,"0")+" "+ap;};
 function clearSubs(){UNSUB.forEach(u=>{try{u()}catch(e){}});UNSUB=[];}
+function fmtMin(m){return m>=60?(Math.floor(m/60)+"h "+(m%60)+"m"):(m+"m");}
 
 /* ---------- distance (metres) ---------- */
 function distM(a,b,c,d){const R=6371000,t=Math.PI/180,x=(c-a)*t,y=(d-b)*t,q=Math.sin(x/2)**2+Math.cos(a*t)*Math.cos(c*t)*Math.sin(y/2)**2;return Math.round(R*2*Math.atan2(Math.sqrt(q),Math.sqrt(1-q)));}
@@ -182,8 +183,8 @@ async function addPerson(username,pass,name,role){
 }
 
 /* ================= EMPLOYEE ================= */
-let camStream=null, scanning=false, lastHit=0;
-function stopCam(){if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null;}scanning=false;}
+let camStream=null, lastHit=0, camGen=0, scanBusy=false;
+function stopCam(){camGen++;scanBusy=false;if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null;}}
 function empShell(active,inner){
   stopCam();
   app.innerHTML="";
@@ -205,20 +206,29 @@ function empScanner(){
   startCam();
 }
 async function startCam(){
+  const myGen=++camGen;                 // this run's id; stopCam()/a newer run invalidates it
+  scanBusy=false;
   const video=document.getElementById("cam"), msg=document.getElementById("sMsg");
-  try{camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}}});}
-  catch(e){msg.textContent="Allow camera access to scan.";return;}
-  video.srcObject=camStream;await video.play().catch(()=>{});
-  if(!QRTOKEN){const m2=document.getElementById("sMsg");if(m2)m2.textContent="Owner must set the QR text in Settings first.";}
-  scanning=true;const cv=document.getElementById("snap"),cx=cv.getContext("2d",{willReadFrequently:true});
+  let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}}});}
+  catch(e){if(myGen===camGen&&msg)msg.textContent="Allow camera access to scan.";return;}
+  if(myGen!==camGen){stream.getTracks().forEach(t=>t.stop());return;}  // left the scan screen while waiting
+  camStream=stream;
+  video.srcObject=stream;await video.play().catch(()=>{});
+  if(myGen!==camGen){stream.getTracks().forEach(t=>t.stop());return;}
+  if(!QRTOKEN&&msg)msg.textContent="Owner must set the QR text in Settings first.";
+  const cv=document.getElementById("snap"),cx=cv.getContext("2d",{willReadFrequently:true});
   (function loop(){
-    if(!scanning)return;
-    if(video.readyState===video.HAVE_ENOUGH_DATA){
+    if(myGen!==camGen)return;            // a newer screen/camera took over → stop this loop
+    if(!scanBusy&&video.readyState===video.HAVE_ENOUGH_DATA){
       cv.width=video.videoWidth;cv.height=video.videoHeight;
       cx.drawImage(video,0,0,cv.width,cv.height);
       const img=cx.getImageData(0,0,cv.width,cv.height);
       const code=jsQR(img.data,img.width,img.height);
-      if(code&&QRTOKEN&&code.data===QRTOKEN&&Date.now()-lastHit>3000){lastHit=Date.now();onScan(video);}
+      if(code&&QRTOKEN&&code.data===QRTOKEN&&Date.now()-lastHit>3000){
+        lastHit=Date.now();scanBusy=true;
+        onScan(video).finally(()=>{ if(myGen===camGen) scanBusy=false; });
+      }
     }
     requestAnimationFrame(loop);
   })();
@@ -230,8 +240,7 @@ function photoDataURL(video){
   return c.toDataURL("image/jpeg",0.5);
 }
 async function onScan(video){
-  scanning=false;
-  const msg=document.getElementById("sMsg");msg.textContent="Marking…";
+  const msg=document.getElementById("sMsg");if(msg)msg.textContent="Marking…";
   const photo=photoDataURL(video);
   const loc=await gps();
   let d=null;
@@ -248,15 +257,12 @@ async function onScan(video){
     await scansRef.add({uid:ME,name:MEMBER.name,type,ts:Date.now(),day:today,lat:loc?loc.lat:null,lng:loc?loc.lng:null,acc:loc?loc.acc:null,distM:d,lateMin,photo});
     try{await mref.update({lastDay:today,lastType:type});}catch(e){}
     showDone(type,lateMin,d);
-  }catch(e){msg.textContent="Save failed: "+e.message;setTimeout(()=>{scanning=true;startCamLoopResume(video);},1500);}
-}
-function startCamLoopResume(video){ // resume scanning after a failed save
-  if(camStream) startCam();
+  }catch(e){ if(msg)msg.textContent="Save failed, try again: "+e.message; }
 }
 function showDone(type,lateMin,d){
   const ok=document.getElementById("ok");ok.classList.remove("hide");
   const sub=[hhmm(Date.now())];
-  if(type==="IN"&&lateMin>0)sub.push("late "+lateMin+"m");
+  if(type==="IN"&&lateMin>0)sub.push("late "+fmtMin(lateMin));
   if(d!=null)sub.push("GPS "+(d>=1000?(d/1000).toFixed(1)+" km":d+" m"));
   sub.push("photo saved");
   ok.innerHTML=`<span class="ring"></span>
@@ -275,7 +281,7 @@ function empToday(){
     arr.forEach(t=>{const inC=t.type==="IN";
       list.append($(`<div class="scan-item row" style="gap:12px;padding:10px 0">
         <span class="tag" style="background:${inC?'#DCFCE7':'#FEE2E2'};color:${inC?'#166534':'#991B1B'};width:44px;text-align:center">${t.type}</span>
-        <div class="col" style="flex:1"><b>${hhmm(t.ts)}</b><span class="muted" style="font-size:12px">${t.distM!=null?'GPS '+(t.distM>=1000?(t.distM/1000).toFixed(1)+' km':t.distM+' m'):'no GPS'}${t.lateMin>0?' · late '+t.lateMin+'m':''}</span></div>
+        <div class="col" style="flex:1"><b>${hhmm(t.ts)}</b><span class="muted" style="font-size:12px">${t.distM!=null?'GPS '+(t.distM>=1000?(t.distM/1000).toFixed(1)+' km':t.distM+' m'):'no GPS'}${t.lateMin>0?' · late '+fmtMin(t.lateMin):''}</span></div>
       </div>`));
     });
   }));
