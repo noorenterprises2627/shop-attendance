@@ -184,7 +184,7 @@ async function addPerson(username,pass,name,role){
 
 /* ================= EMPLOYEE ================= */
 let camStream=null, lastHit=0, camGen=0, scanBusy=false;
-function stopCam(){camGen++;scanBusy=false;if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null;}}
+function stopCam(){camGen++;scanBusy=false;const v=document.getElementById("cam");if(v){try{v.pause();}catch(e){}v.srcObject=null;}if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null;}}
 function empShell(active,inner){
   stopCam();
   app.innerHTML="";
@@ -219,15 +219,18 @@ async function startCam(){
   if(!QRTOKEN&&msg)msg.textContent="Owner must set the QR text in Settings first.";
   const cv=document.getElementById("snap"),cx=cv.getContext("2d",{willReadFrequently:true});
   (function loop(){
-    if(myGen!==camGen)return;            // a newer screen/camera took over → stop this loop
+    if(myGen!==camGen || !document.body.contains(video))return;  // screen changed → stop this loop
     if(!scanBusy&&video.readyState===video.HAVE_ENOUGH_DATA){
       cv.width=video.videoWidth;cv.height=video.videoHeight;
       cx.drawImage(video,0,0,cv.width,cv.height);
       const img=cx.getImageData(0,0,cv.width,cv.height);
       const code=jsQR(img.data,img.width,img.height);
-      if(code&&QRTOKEN&&code.data===QRTOKEN&&Date.now()-lastHit>3000){
-        lastHit=Date.now();scanBusy=true;
-        onScan(video).finally(()=>{ if(myGen===camGen) scanBusy=false; });
+      if(code&&QRTOKEN&&code.data===QRTOKEN&&!scanBusy){
+        scanBusy=true;lastHit=Date.now();
+        const photo=photoDataURL(video);  // grab the frame now
+        stopCam();                        // turn the camera off immediately — one read only
+        onScan(photo);
+        return;                           // stop this loop
       }
     }
     requestAnimationFrame(loop);
@@ -239,9 +242,8 @@ function photoDataURL(video){
   c.getContext("2d").drawImage(video,0,0,w,h);
   return c.toDataURL("image/jpeg",0.5);
 }
-async function onScan(video){
+async function onScan(photo){
   const msg=document.getElementById("sMsg");if(msg)msg.textContent="Marking…";
-  const photo=photoDataURL(video);
   const loc=await gps();
   let d=null;
   if(loc&&SETTINGS&&SETTINGS.lat!=null) d=distM(SETTINGS.lat,SETTINGS.lng,loc.lat,loc.lng);
