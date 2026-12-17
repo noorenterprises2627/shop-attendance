@@ -236,16 +236,17 @@ async function onScan(video){
   const loc=await gps();
   let d=null;
   if(loc&&SETTINGS&&SETTINGS.lat!=null) d=distM(SETTINGS.lat,SETTINGS.lng,loc.lat,loc.lng);
-  // decide IN/OUT from today's last scan
+  // decide IN/OUT from this person's own last status (no index needed)
   const today=dayKey();
-  const q=await scansRef.where("uid","==",ME).where("day","==",today).orderBy("ts","desc").limit(1).get().catch(()=>null);
-  const last=q&&!q.empty?q.docs[0].data():null;
-  const type=(last&&last.type==="IN")?"OUT":"IN";
-  // late calc on first IN
+  const mref=membersRef.doc(ME);
+  let prevType=null;
+  try{const md=(await mref.get()).data()||{};prevType=(md.lastDay===today)?md.lastType:null;}catch(e){}
+  const type=(prevType==="IN")?"OUT":"IN";
   let lateMin=0;
-  if(type==="IN"&&(!last)&&SETTINGS){const[oh,om]=SETTINGS.openTime.split(":").map(Number);const now=new Date();const open=new Date();open.setHours(oh,om,0,0);lateMin=Math.max(0,Math.round((now-open)/60000)-(SETTINGS.lateAfterMin||0));}
+  if(type==="IN"&&prevType===null&&SETTINGS&&SETTINGS.openTime){const[oh,om]=SETTINGS.openTime.split(":").map(Number);const now=new Date();const open=new Date();open.setHours(oh,om,0,0);lateMin=Math.max(0,Math.round((now-open)/60000)-(SETTINGS.lateAfterMin||0));}
   try{
     await scansRef.add({uid:ME,name:MEMBER.name,type,ts:Date.now(),day:today,lat:loc?loc.lat:null,lng:loc?loc.lng:null,acc:loc?loc.acc:null,distM:d,lateMin,photo});
+    try{await mref.update({lastDay:today,lastType:type});}catch(e){}
     showDone(type,lateMin,d);
   }catch(e){msg.textContent="Save failed: "+e.message;setTimeout(()=>{scanning=true;startCamLoopResume(video);},1500);}
 }
@@ -266,10 +267,12 @@ function showDone(type,lateMin,d){
 function empToday(){
   empShell("today",$(`<div class="pad col" style="gap:12px;overflow:auto"><h1>Today</h1><div id="list" class="card col"></div></div>`));
   const list=document.getElementById("list");
-  UNSUB.push(scansRef.where("uid","==",ME).where("day","==",dayKey()).orderBy("ts","asc").onSnapshot(s=>{
-    if(s.empty){list.innerHTML="<div class='muted' style='padding:8px'>No taps yet today.</div>";return;}
+  UNSUB.push(scansRef.where("uid","==",ME).onSnapshot(s=>{
+    const today=dayKey();const arr=[];s.forEach(doc=>{const t=doc.data();if(t.day===today)arr.push(t);});
+    arr.sort((a,b)=>a.ts-b.ts);
+    if(!arr.length){list.innerHTML="<div class='muted' style='padding:8px'>No taps yet today.</div>";return;}
     list.innerHTML="";
-    s.forEach(doc=>{const t=doc.data();const inC=t.type==="IN";
+    arr.forEach(t=>{const inC=t.type==="IN";
       list.append($(`<div class="scan-item row" style="gap:12px;padding:10px 0">
         <span class="tag" style="background:${inC?'#DCFCE7':'#FEE2E2'};color:${inC?'#166534':'#991B1B'};width:44px;text-align:center">${t.type}</span>
         <div class="col" style="flex:1"><b>${hhmm(t.ts)}</b><span class="muted" style="font-size:12px">${t.distM!=null?'GPS '+(t.distM>=1000?(t.distM/1000).toFixed(1)+' km':t.distM+' m'):'no GPS'}${t.lateMin>0?' · late '+t.lateMin+'m':''}</span></div>
@@ -281,9 +284,9 @@ function empMonth(){
   empShell("month",$(`<div class="pad col" style="gap:12px;overflow:auto"><h1>My month</h1><div id="sum" class="card col" style="gap:8px"></div><button class="btn ghost" onclick="logout()">Log out</button></div>`));
   const sum=document.getElementById("sum");
   const mk=dayKey().slice(0,7);
-  UNSUB.push(scansRef.where("uid","==",ME).orderBy("ts","asc").onSnapshot(s=>{
-    const days={};let worked=0;
-    s.forEach(doc=>{const t=doc.data();if(!t.day||!t.day.startsWith(mk))return;(days[t.day]=days[t.day]||[]).push(t);});
+  UNSUB.push(scansRef.where("uid","==",ME).onSnapshot(s=>{
+    const days={};let worked=0;const all=[];s.forEach(doc=>all.push(doc.data()));all.sort((a,b)=>a.ts-b.ts);
+    all.forEach(t=>{if(!t.day||!t.day.startsWith(mk))return;(days[t.day]=days[t.day]||[]).push(t);});
     let present=0,late=0;
     Object.values(days).forEach(arr=>{present++;if(arr.some(x=>x.lateMin>0))late++;
       for(let i=0;i<arr.length-1;i+=2){if(arr[i].type==="IN"&&arr[i+1]&&arr[i+1].type==="OUT")worked+=arr[i+1].ts-arr[i].ts;}});
@@ -336,8 +339,9 @@ function ownerDaily(){
   ownerShell("daily",$(`<div class="pad col" style="gap:12px"><h1>Daily list</h1><input id="dk" type="date" value="${dayKey()}"><div id="rows" class="col" style="gap:10px"></div></div>`));
   const rows=document.getElementById("rows"),dk=document.getElementById("dk");
   function load(){const day=dk.value;
-    scansRef.where("day","==",day).orderBy("ts","asc").get().then(s=>{
-      const by={};s.forEach(d=>{const t=d.data();(by[t.uid]=by[t.uid]||[]).push({id:d.id,...t});});
+    scansRef.where("day","==",day).get().then(s=>{
+      const docs=[];s.forEach(d=>docs.push({id:d.id,...d.data()}));docs.sort((a,b)=>a.ts-b.ts);
+      const by={};docs.forEach(t=>{(by[t.uid]=by[t.uid]||[]).push(t);});
       rows.innerHTML="";
       if(!Object.keys(by).length){rows.innerHTML="<div class='muted'>No taps that day.</div>";return;}
       Object.values(by).forEach(arr=>{let worked=0;for(let i=0;i<arr.length-1;i+=2){if(arr[i].type==="IN"&&arr[i+1].type==="OUT")worked+=arr[i+1].ts-arr[i].ts;}
