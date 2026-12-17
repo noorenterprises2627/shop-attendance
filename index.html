@@ -7,7 +7,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<title>Shop Attendance</title>
+<title>Attendance</title>
 <style>
   :root{--teal:#0F766E;--teal-d:#0B3D38;--bg:#F4F6F5;--ink:#14201D;--muted:#4B5B57;--line:#E2E8E6;--green:#16A34A;--red:#991B1B;--amber:#92400E}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -56,7 +56,7 @@
 </head>
 <body>
 <div id="app"><div class="center" style="flex:1"><div class="spin"></div></div></div>
-<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">v8</div>
+<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">v9</div>
 
 <!-- hidden capture canvas -->
 <canvas id="snap" class="hide"></canvas>
@@ -140,8 +140,7 @@ function route(){
 function loginScreen(){
   app.innerHTML="";
   const v=$(`<div class="pad col" style="gap:14px;flex:1;justify-content:center">
-    <h1>Shop Attendance</h1>
-    <p class="muted" style="margin:0">Log in with the username and password your owner gave you.</p>
+    <h1>Attendance</h1>
     <label>Username<input id="em" autocomplete="username" placeholder="e.g. ahmed"></label>
     <label>Password<input id="pw" type="password" autocomplete="current-password" placeholder="your password"></label>
     <button class="btn" id="go">Log in</button>
@@ -377,23 +376,46 @@ function ownerDaily(){
   }
   dk.onchange=load;load();
 }
+function workingDaysInMonth(m){
+  // count days in month m (YYYY-MM) up to today, excluding weekly-off and holidays
+  const S=SETTINGS||{};const offMap={sun:0,mon:1,tue:2,wed:3,thu:4,fri:5,sat:6};
+  const off=offMap[(S.weeklyOff||"Sun").slice(0,3).toLowerCase()];
+  const hols=new Set(S.holidays||[]);
+  const [y,mm]=m.split("-").map(Number);
+  const today=new Date();today.setHours(0,0,0,0);
+  let n=0;
+  for(let day=1;day<=31;day++){
+    const d=new Date(y,mm-1,day);
+    if(d.getMonth()!==mm-1)break;
+    if(d>today)break;
+    const key=y+"-"+String(mm).padStart(2,"0")+"-"+String(day).padStart(2,"0");
+    if(d.getDay()===off)continue;
+    if(hols.has(key))continue;
+    n++;
+  }
+  return n;
+}
 function ownerReport(){
-  ownerShell("report",$(`<div class="pad col" style="gap:12px"><h1>Monthly report</h1><input id="mk" type="month" value="${dayKey().slice(0,7)}"><div id="tbl" class="card"></div><button class="btn" id="csv">Download for Excel (CSV)</button></div>`));
+  ownerShell("report",$(`<div class="pad col" style="gap:12px"><h1>Monthly report</h1><input id="mk" type="month" value="${dayKey().slice(0,7)}"><div id="tbl" class="card" style="overflow-x:auto"></div><button class="btn" id="csv">Download for Excel (CSV)</button></div>`));
   const tbl=document.getElementById("tbl"),mk=document.getElementById("mk");let CACHE=[];
-  function load(){const m=mk.value;
+  function load(){const m=mk.value;const workDays=workingDaysInMonth(m);const halfLimit=(SETTINGS&&SETTINGS.halfDayUnderHours?SETTINGS.halfDayUnderHours:5)*3600000;
     scansRef.orderBy("ts","asc").get().then(s=>{
       const per={};s.forEach(d=>{const t=d.data();if(!t.day||!t.day.startsWith(m))return;const u=per[t.uid]=per[t.uid]||{name:t.name,days:{}};(u.days[t.day]=u.days[t.day]||[]).push(t);});
-      CACHE=[];let html=`<table style="width:100%;border-collapse:collapse;font-size:13px"><tr style="color:var(--muted);text-align:center"><th style="text-align:left">Name</th><th>Present</th><th>Late</th><th>Hours</th></tr>`;
-      Object.values(per).forEach(u=>{let present=0,late=0,worked=0;Object.values(u.days).forEach(arr=>{present++;if(arr.some(x=>x.lateMin>0))late++;for(let i=0;i<arr.length-1;i+=2){if(arr[i].type==="IN"&&arr[i+1].type==="OUT")worked+=arr[i+1].ts-arr[i].ts;}});
+      CACHE=[];let html=`<table style="width:100%;border-collapse:collapse;font-size:12px"><tr style="color:var(--muted);text-align:center"><th style="text-align:left">Name</th><th>Pres</th><th>Late</th><th>Half</th><th>Abs</th><th>Hours</th></tr>`;
+      Object.values(per).forEach(u=>{let present=0,late=0,half=0,worked=0;
+        Object.values(u.days).forEach(arr=>{present++;if(arr.some(x=>x.lateMin>0))late++;
+          let w=0;for(let i=0;i<arr.length-1;i+=2){if(arr[i].type==="IN"&&arr[i+1].type==="OUT")w+=arr[i+1].ts-arr[i].ts;}
+          worked+=w;if(w>0&&w<halfLimit)half++;});
+        const absent=Math.max(0,workDays-present);
         const hrs=Math.floor(worked/3600000)+"h "+Math.round(worked%3600000/60000)+"m";
-        html+=`<tr style="text-align:center;border-top:1px solid #EEF2F0"><td style="text-align:left;padding:8px 0">${u.name}</td><td>${present}</td><td>${late}</td><td>${hrs}</td></tr>`;
-        CACHE.push([u.name,present,late,hrs]);});
-      tbl.innerHTML=html+"</table>"+(CACHE.length?"":"<div class='muted'>No data.</div>");
+        html+=`<tr style="text-align:center;border-top:1px solid #EEF2F0"><td style="text-align:left;padding:8px 0">${u.name}</td><td>${present}</td><td>${late}</td><td>${half}</td><td>${absent}</td><td>${hrs}</td></tr>`;
+        CACHE.push([u.name,present,late,half,absent,hrs]);});
+      tbl.innerHTML=html+"</table><div class='muted' style='font-size:11px;padding-top:6px'>Working days so far: "+workDays+" (excl. weekly off & holidays)</div>"+(CACHE.length?"":"<div class='muted'>No data.</div>");
     });
   }
   mk.onchange=load;load();
   document.getElementById("csv").onclick=()=>{
-    let csv="Name,Present,Late,Hours\n"+CACHE.map(r=>r.join(",")).join("\n");
+    let csv="Name,Present,Late,Half,Absent,Hours\n"+CACHE.map(r=>r.join(",")).join("\n");
     const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="attendance-"+mk.value+".csv";a.click();
   };
 }
@@ -459,6 +481,12 @@ function ownerSettings(){
       <button class="btn ghost" id="setLoc">Set to my current location</button>
       <label>Flag taps farther than (m)<input id="rad" type="number"></label>
     </div>
+    <div class="card col" style="gap:10px">
+      <b>Holidays</b>
+      <div class="muted" style="font-size:13px">Days marked here (plus the weekly off) are not counted as absent.</div>
+      <div class="row" style="gap:8px"><input id="hol" type="date" style="flex:1"><button class="btn sm" id="addHol">Add</button></div>
+      <div id="holList" class="col" style="gap:6px"></div>
+    </div>
     <button class="btn" id="save">Save settings</button>
     <button class="btn ghost" onclick="logout()">Log out</button>
     <div id="smsg" class="muted" style="font-size:13px"></div>
@@ -470,9 +498,13 @@ function ownerSettings(){
   let loc={lat:S.lat,lng:S.lng};
   if(S.lat!=null)g("locTxt").textContent="Set ✓ ("+S.lat.toFixed(5)+", "+S.lng.toFixed(5)+")";
   secureRef.get().then(q=>{g("qt").value=q.exists?(q.data().token||""):"";}).catch(()=>{});
+  let holidays=(S.holidays||[]).slice();
+  function drawHol(){const hl=g("holList");hl.innerHTML="";holidays.sort();holidays.forEach(d=>{const r=$(`<div class="row" style="justify-content:space-between;font-size:14px"><span>${d}</span><button class="btn sm ghost" data-x>Remove</button></div>`);r.querySelector("[data-x]").onclick=()=>{holidays=holidays.filter(x=>x!==d);drawHol();};hl.append(r);});if(!holidays.length)hl.innerHTML='<span class="muted" style="font-size:13px">None added.</span>';}
+  drawHol();
+  g("addHol").onclick=()=>{const d=g("hol").value;if(d&&!holidays.includes(d)){holidays.push(d);drawHol();}};
   g("setLoc").onclick=async()=>{g("setLoc").textContent="Getting location…";const p=await gps();if(p){loc={lat:p.lat,lng:p.lng};g("locTxt").textContent="Set ✓ (accuracy "+p.acc+" m)";}g("setLoc").textContent="Set to my current location";};
   g("save").onclick=async()=>{
-    await shopRef.set({name:g("snm").value.trim(),openTime:g("ot").value.trim(),closeTime:g("ct").value.trim(),lateAfterMin:+g("la").value,halfDayUnderHours:+g("hd").value,weeklyOff:g("wo").value.trim(),radiusM:+g("rad").value,lat:loc.lat,lng:loc.lng,holidays:S.holidays||[]},{merge:true});
+    await shopRef.set({name:g("snm").value.trim(),openTime:g("ot").value.trim(),closeTime:g("ct").value.trim(),lateAfterMin:+g("la").value,halfDayUnderHours:+g("hd").value,weeklyOff:g("wo").value.trim(),radiusM:+g("rad").value,lat:loc.lat,lng:loc.lng,holidays:holidays},{merge:true});
     const qt=g("qt").value.trim();
     if(qt){await secureRef.set({token:qt});QRTOKEN=qt;}
     SETTINGS=(await shopRef.get()).data();g("smsg").textContent="Saved ✓";
