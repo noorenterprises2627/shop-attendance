@@ -353,8 +353,13 @@ function ownerDaily(){
       Object.values(by).forEach(arr=>{let worked=0;for(let i=0;i<arr.length-1;i+=2){if(arr[i].type==="IN"&&arr[i+1].type==="OUT")worked+=arr[i+1].ts-arr[i].ts;}
         const far=arr.some(x=>x.distM!=null&&SETTINGS&&x.distM>(SETTINGS.radiusM||500));
         const chips=arr.map(t=>`<span class="tag" style="background:${t.type==='IN'?'#DCFCE7':'#FEE2E2'};color:${t.type==='IN'?'#166534':'#991B1B'}">${t.type} ${hhmm(t.ts)}</span>`).join(" ");
+        const firstIn=arr.find(x=>x.type==="IN");
+        const lastOut=[...arr].reverse().find(x=>x.type==="OUT");
+        const arrTxt=firstIn?("Arrived "+hhmm(firstIn.ts)+(firstIn.lateMin>0?" · late "+fmtMin(firstIn.lateMin):"")):"No IN today";
+        const outTxt=lastOut?(" · Last out "+hhmm(lastOut.ts)):"";
         const c=$(`<div class="card col" style="gap:8px">
           <div class="row" style="justify-content:space-between"><b>${arr[0].name}</b><b>${Math.floor(worked/3600000)}h ${Math.round(worked%3600000/60000)}m</b></div>
+          <span class="muted" style="font-size:12px">${arrTxt}${outTxt}</span>
           <div class="row" style="gap:6px;flex-wrap:wrap">${chips}</div>
           <div class="row" style="gap:10px"><span class="tag" style="background:${far?'#FEE2E2':'#E6F2EF'};color:${far?'#991B1B':'#0F766E'}">${arr.some(x=>x.distM!=null)?'GPS up to '+Math.max(...arr.map(x=>x.distM||0))+' m'+(far?' ⚑':''):'no GPS'}</span><a class="link" data-ph>View scan photos</a></div>
           <div class="col" data-photos style="gap:8px"></div>
